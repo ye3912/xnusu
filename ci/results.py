@@ -7,6 +7,7 @@ def read(name):
 
 objects=read("objects.csv")
 sdk=read("sdk.csv")
+exports=read("exports.csv")
 version=Path('build/toolchain.txt').read_text().splitlines()[2]
 failed=[r['name'] for r in sdk if r['reference_probe']!='PASS' or r['link_probe'] not in ['N/A','default','-lbsm','-lxpc','-llaunch']]
 linked=Path("build/libxnusu-check.dylib").exists()
@@ -19,5 +20,9 @@ with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
     for r in sdk:
         print('| '+' | '.join(r[k] for k in ('header','name','header_probe','reference_probe','link_probe'))+' |',file=f)
     print("\nSDK probe failures are diagnostic. No device execution or API approval is implied.",file=f)
+    print("\n| Symbol | Default | -lbsm |\n|---|---|---|",file=f)
+    for r in exports:
+        print(f"| `{r['symbol']}` | {r['default_link']} | {r['bsm_link']} |",file=f)
+    print("\nSymbol-only probes test addresses without declaring or calling the API.",file=f)
 if len(sdk)!=20 or len(objects)!=33 or not linked:
     raise SystemExit(1)

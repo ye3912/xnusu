@@ -71,14 +71,17 @@ def index():
     (OUT / "tbd.json").write_text(json.dumps(evidence,indent=2,sort_keys=True))
     return found, reachable
 
-def link(tmp, sym):
+def link(tmp, sym, flags=()):
     # A data relocation forces an import without inventing an ABI or executing it.
     asm, image = tmp/"probe.s", tmp/"probe.dylib"
     asm.write_text(".data\n.p2align 3\n.globl _probe\n_probe:\n.quad "+sym+"\n")
     cmd=["xcrun","--sdk","iphoneos","clang","-target",TARGET,"-isysroot",str(SDK),
-         "-dynamiclib","-Wl,-undefined,error","-Wl,-no_adhoc_codesign",str(asm),"-o",str(image)]
+         "-dynamiclib","-Wl,-undefined,error","-Wl,-no_adhoc_codesign",str(asm),*flags,"-o",str(image)]
     p=subprocess.run(cmd,capture_output=True,text=True)
     if p.returncode:
+        if flags:
+            (OUT/(sym+".log")).write_text(p.stderr)
+            return "LINK_FAILED", ""
         if sym not in p.stderr or "undefined" not in p.stderr.lower():
             raise RuntimeError(p.stderr)
         return "UNRESOLVED", ""
@@ -101,11 +104,12 @@ def main():
             if sym==NEG and (hits or state!="UNRESOLVED"):
                 raise RuntimeError("negative control failed")
             if sym in NAMES:
-                rows.append([sym,";".join(sorted({x[0] for x in hits})),int(visible),state,detail])
+                extra = link(Path(tmp),sym,["-lbsm"]) if sym.startswith("_audit_token_to_") else ("N/A","")
+                rows.append([sym,";".join(sorted({x[0] for x in hits})),int(visible),state,detail,*extra])
             print(sym,visible,state,detail)
     with (OUT/"exports.csv").open("w",newline="") as f:
         w=csv.writer(f)
-        w.writerow(["symbol","arm64_ios_stubs","in_system_tree","default_link","nm"])
+        w.writerow(["symbol","arm64_ios_stubs","in_system_tree","default_link","nm","bsm_link","bsm_nm"])
         w.writerows(rows)
 if __name__=="__main__":
     main()

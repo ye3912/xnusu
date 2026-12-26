@@ -1,4 +1,7 @@
 #include <stddef.h>
+#include <mach/message.h>
+const size_t audit_layout[] = {sizeof(audit_token_t), _Alignof(audit_token_t),
+                                offsetof(audit_token_t, val), sizeof(((audit_token_t *)0)->val)};
 #include "xnusu/session.h"
 #include "wire.h"
 #define REPORT(T, F) const size_t T##_##F[] = {sizeof(T), _Alignof(T), offsetof(T, F)}
