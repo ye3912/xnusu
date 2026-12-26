@@ -1,0 +1,45 @@
+name: iOS SDK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    outputs:
+      summary: ${{ steps.results.outputs.summary }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Select installed iPhoneOS SDK
+        run: |
+          mkdir build
+          echo "IPHONEOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)" >> "$GITHUB_ENV"
+          { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; xcrun clang --version; } | tee build/toolchain.txt
+      - name: Probe SDK headers and link availability
+        run: python3 ci/matrix.py build
+      - name: Compile arm64 objects, audit imports and link
+        run: python3 ci/build.py 2>&1 | tee build/compile.log
+        shell: bash
+      - name: Summarize results
+        id: results
+        if: always()
+        run: python3 ci/results.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: xnusu-ios16-arm64
+          path: build/
+          retention-days: 14
+          if-no-files-found: error
+  report:
+    needs: build
+    if: always()
+    name: ${{ needs.build.outputs.summary || 'No result' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "See the build job summary and SDK artifact."
