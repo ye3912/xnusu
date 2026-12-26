@@ -7,7 +7,7 @@ on:
       runner:
         type: choice
         description: Xcode host (output is always arm64 iOS)
-        default: macos-15-intel
+        default: macos-15
         options:
           - macos-15-intel
           - macos-15
@@ -15,7 +15,9 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     timeout-minutes: 12
     outputs:
       summary: ${{ steps.results.outputs.summary }}
@@ -26,6 +28,7 @@ jobs:
       - name: Select installed iPhoneOS SDK
         run: |
           mkdir build
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 18.5
           echo "IPHONEOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)" >> "$GITHUB_ENV"
           { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; xcrun clang --version; uname -m; } | tee build/toolchain.txt
       - name: Probe SDK headers and link availability
@@ -33,6 +36,16 @@ jobs:
       - name: Compile arm64 objects, audit imports and link
         run: python3 ci/build.py 2>&1 | tee build/compile.log
         shell: bash
+      - name: Test PID quarantine with host kevent fixture
+        if: always()
+        shell: bash
+        run: |
+          xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror -Wpedantic -Wconversion -Idarwin -Ici/fixture darwin/watch.c ci/fixture/test.c -o "$RUNNER_TEMP/watch-test"
+          "$RUNNER_TEMP/watch-test" | tee build/watch.txt
+      - name: Audit arm64 iOS stubs and symbol-only link controls
+        if: always()
+        shell: bash
+        run: python3 ci/exports.py 2>&1 | tee build/exports.log
       - name: Summarize results
         id: results
         if: always()
