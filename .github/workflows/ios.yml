@@ -49,6 +49,9 @@ jobs:
       - name: Compare SDK declarations with Clang ASTs
         if: always()
         run: python3 ci/signatures.py
+      - name: Read-only Darwin service and RDO/RN acceptance
+        shell: bash
+        run: python3 -Bu ro/check.py 2>&1 | tee build/readonly.log
       - name: Summarize results
         id: results
         if: always()
