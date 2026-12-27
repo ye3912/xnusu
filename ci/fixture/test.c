@@ -3,60 +3,94 @@
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
+#include <unistd.h>
 
-static unsigned adds, deletes, checks;
+static unsigned adds, deletes, checks, closes;
 static int add_err, del_err;
-static bool ok;
-static uintptr_t latest;
-int kevent(int q, const struct kevent *k, int n, void *out, int m, void *t) {
-    assert(q==9 && n==1 && !out && m==0 && !t);
-    assert(k->filter==EVFILT_PROC && k->ident==42);
-    if (k->flags == EV_DELETE) {
+static uintptr_t latest, queued;
+static bool available;
+static watch_result verdict;
+int fixture_queue(void) { return 9; }
+int fixture_close(int fd) { assert(fd==9); ++closes; return 0; }
+int kevent(int q,const struct kevent *k,int n,void *out,int m,void *t) {
+    assert(q==9);
+    if (!n) {
+        assert(!k && m==1 && out && t);
+        if (!available) return 0;
+        available=false;
+        struct kevent *event=out;
+        EV_SET(event,42,EVFILT_PROC,0,NOTE_EXIT,0,(void *)queued);
+        return 1;
+    }
+    assert(n==1 && !out && !m && !t && k->ident==42 && k->filter==EVFILT_PROC);
+    if (k->flags==EV_DELETE) {
         assert((uintptr_t)k->udata==latest);
         ++deletes;
         errno=del_err;
     } else {
         assert(k->flags==(EV_ADD|EV_ENABLE) && k->fflags==NOTE_EXIT);
         ++adds;
+        assert((uintptr_t)k->udata>latest);
         latest=(uintptr_t)k->udata;
         errno=add_err;
     }
     return errno ? -1 : 0;
 }
-static bool check(pid_t pid, uint64_t version, void *ctx) {
-    assert(pid==42 && (version==3 || version==4) && ((watch_slot*)ctx)->state==PENDING);
+static watch_result verify(pid_t pid,uint64_t version,void *ctx) {
+    assert(pid==42 && (version==3 || version==4));
+    assert(!watch_subscribe(*(watch_hub **)ctx,42,version));
     ++checks;
-    return ok;
+    return verdict;
+}
+static int send_exit(watch_hub *h, uintptr_t key, watch_batch *out) {
+    available=true;
+    queued=key;
+    return watch_poll(h,out);
 }
 int main(void) {
-    assert(!watch_remove(NULL));
-    watch_slot s={0};
-    assert(!watch_register_at(&s,1,0,9,42,3,1,check,&s));
-    assert(deletes==1 && s.state==VACANT);
-    assert(!watch_register_at(&s,1,0,9,42,3,1,check,&s) && adds==1);
+    watch_hub *h=watch_create(verify,&h);
+    assert(h);
+    verdict=WATCH_DENIED;
+    assert(!watch_subscribe(h,42,3) && deletes==1);
     del_err=EPERM;
-    assert(!watch_register_at(&s,1,0,9,42,3,2,check,&s));
-    assert(s.state==QUARANTINED && deletes==2);
-    assert(!watch_register_at(&s,1,0,9,42,3,3,check,&s) && adds==2);
+    assert(!watch_subscribe(h,42,3) && deletes==2);
+    assert(!watch_subscribe(h,42,4) && adds==2);
     del_err=ENOENT;
-    assert(watch_remove(&s) && s.state==VACANT);
+    assert(watch_retry(h) && deletes==3);
     add_err=EINTR;
-    assert(!watch_register_at(&s,1,0,9,42,3,3,check,&s) && checks==2 && deletes==4);
+    assert(!watch_subscribe(h,42,3) && checks==2 && deletes==4);
     add_err=del_err=0;
-    ok=true;
-    assert(watch_register_at(&s,1,0,9,42,3,4,check,&s) && s.state==LIVE);
-    assert(watch_remove(&s) && watch_remove(&s) && deletes==5);
-    watch_slot slots[2] = {0};
-    ok=false;
+    verdict=WATCH_ALIVE;
+    uint64_t a=watch_subscribe(h,42,3), b=watch_subscribe(h,42,3);
+    uintptr_t old=latest;
+    assert(a && b && a!=b && adds==4 && !watch_subscribe(h,42,4));
+    assert(watch_release(h,a) && !watch_release(h,a) && deletes==4);
     del_err=EINTR;
-    assert(!watch_register_at(slots,2,0,9,42,3,5,check,&slots[0]));
-    assert(deletes==6 && adds==5 && slots[0].state==QUARANTINED);
-    assert(!watch_register_at(slots,2,1,9,42,4,6,check,&slots[1]));
-    assert(adds==5 && slots[1].state==VACANT);
+    assert(watch_release(h,b) && deletes==5 && !watch_subscribe(h,42,4));
+    assert(!watch_retry(h) && deletes==6 && adds==4);
     del_err=0;
-    assert(watch_remove(&slots[0]) && deletes==7);
-    ok=true;
-    assert(watch_register_at(slots,2,1,9,42,3,7,check,&slots[1]));
-    assert(watch_remove(&slots[1]) && deletes==8);
-    puts("PASS watch lifecycle");
+    assert(watch_retry(h) && deletes==7);
+    uint64_t c=watch_subscribe(h,42,4);
+    assert(c && adds==5);
+    puts("K05 PASS shared add, last release, quarantine and retry");
+    watch_batch out;
+    verdict=WATCH_GONE;
+    assert(send_exit(h,old,&out)==0 && !out.count);
+    old=latest;
+    assert(watch_destroy(h) && closes==1);
+    h=watch_create(verify,&h);
+    verdict=WATCH_ALIVE;
+    a=watch_subscribe(h,42,4);
+    b=watch_subscribe(h,42,4);
+    assert(a && b && !watch_release(h,c));
+    verdict=WATCH_REPLACED;
+    assert(send_exit(h,old,&out)==0 && !out.count);
+    verdict=WATCH_TRANSIENT;
+    assert(send_exit(h,latest,&out)==-1 && !out.count);
+    assert(!watch_subscribe(h,42,4));
+    verdict=WATCH_GONE;
+    assert(watch_poll(h,&out)==1 && out.count==2 && out.ids[0]==a && out.ids[1]==b);
+    assert(!watch_release(h,a) && send_exit(h,latest,&out)==0);
+    assert(watch_destroy(h) && closes==2);
+    puts("K06 PASS retired queue, stale events, recheck and fanout");
 }

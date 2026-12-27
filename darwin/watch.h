@@ -1,23 +1,24 @@
 #pragma once
-#include <stdint.h>
-#include <stddef.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 
-enum watch_state { VACANT, PENDING, LIVE, QUARANTINED };
-typedef struct {
-    int queue;
-    pid_t pid;
-    uint64_t version, generation;
-    enum watch_state state;
-} watch_slot;
-typedef bool (*verify_peer)(pid_t, uint64_t, void *);
-// Pass the complete stable slot table of one dedicated kqueue, serialized
-// by its owner. QUARANTINED reserves the whole (queue, pid) key across
-// slots and pidversions. Never clear it by recycling a slot or a queue fd.
-// Retry watch_remove in a later reactor pass, including after EINTR.
-// Alternatively retire the entire queue and discard its outstanding events.
-// The owner supplies increasing generation IDs and never reenters from verify.
-bool watch_register_at(watch_slot *, size_t count, size_t index, int queue,
-                       pid_t, uint64_t, uint64_t, verify_peer, void *);
-bool watch_remove(watch_slot *);
+// Single reactor per process. No concurrent calls or reentry from verify.
+// Even a failed close during destroy invalidates all pointers and subscriptions.
+typedef struct watch_hub watch_hub;
+typedef enum { WATCH_ALIVE, WATCH_GONE, WATCH_REPLACED, WATCH_DENIED,
+               WATCH_TRANSIENT } watch_result;
+typedef watch_result (*watch_verify)(pid_t, uint64_t, void *);
+enum { WATCH_LIMIT = 32 };
+typedef struct { size_t count; uint64_t ids[WATCH_LIMIT]; } watch_batch;
+
+watch_hub *watch_create(watch_verify, void *);
+bool watch_destroy(watch_hub *);
+uint64_t watch_subscribe(watch_hub *, pid_t, uint64_t);
+// True consumes the subscription even if deletion needs later retries.
+bool watch_release(watch_hub *, uint64_t);
+bool watch_retry(watch_hub *);
+// One nonblocking event and one pending recheck per pass.
+// 1 = confirmed exits, 0 = none, -1 = unresolved (keep gate closed).
+int watch_poll(watch_hub *, watch_batch *);

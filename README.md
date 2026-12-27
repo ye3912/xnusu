@@ -13,3 +13,12 @@ python3 ci/build.py
 python3 ci/exports.py
 python3 ci/signatures.py
 ```
+
+## Compatibility contract r3
+
+The build step also runs ci/compat.py. K01 audits a separate arm64 status
+executable (status.map and status.json). K02 uses a deliberately absent
+macOS fixture library and an independent blank-media status witness. K03/K04
+check the disabled header and synthetic evidence combinations. K05/K06 in
+watch.txt exercise the opaque hub with a replacement kevent implementation.
+These checks do not run the iOS executable or verify device recovery.

@@ -73,3 +73,6 @@ link = [out/name for src,name,_,_ in rows if src.startswith((*base,latest,"XnuSU
         and not src.endswith(("/bridge.c","/adapter.c"))]
 sp.run(cc+["-dynamiclib","-Wl,-no_adhoc_codesign",*link,"-o",out/"libxnusu-check.dylib"],check=True)
 sp.run(["xcrun","otool","-L",out/"libxnusu-check.dylib"],check=True)
+
+# Keep the independent status image out of the 33-object library closure.
+sp.run([sys.executable, "-B", "ci/compat.py"], check=True)
