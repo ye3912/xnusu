@@ -35,8 +35,11 @@ def audit(units,args,linkmap,loads,imports):
     require(units==UNITS,"units")
     require(not any("bsm" in a.lower() or a.startswith("@") for a in args),"args")
     entries=re.findall(r"^\[\s*\d+\]\s+(.+)$",linkmap.split("# Sections:")[0],re.M)
-    objects=[Path(e).name for e in entries if e.strip()!="linker synthesized"]
-    require(sorted(objects)==["status.o","storage.o"],"map")
+    sdk=args[args.index("-isysroot")+1]
+    expected=["linker synthesized",sdk+"/usr/lib/libSystem.tbd",
+              "/usr/lib/system/libsystem_c.dylib"]
+    expected.extend(a for a in args if a.endswith(".o"))
+    require(len(expected)==7 and sorted(entries)==sorted(set(expected)),"map")
     require(loads==[(12,SYSTEM)],"loads")
     names=[s.removeprefix("_").split("$")[0] for s in imports]
     require(not any(n in FORBIDDEN or n.startswith(("exec","posix_spawn")) for n in names),"imports")
