@@ -1,0 +1,43 @@
+name: Darwin Read-Only xnusud r3 CI
+
+on:
+  push:
+    branches:
+      - gemini/xnusud-r3-ci
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-darwin:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - name: Check Xcode 16.4 and iPhoneOS SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Run xnusud r3 Target A / B / C & RN01-RN15 verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/xnusud-r3
+          XNUSU_OUT_DIR=build/xnusud-r3 python3 -Bu xnusud-r3/ci/verify.py 2>&1 | tee build/xnusud-r3.log
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: xnusud-r3-${{ matrix.runner }}
+          path: build/
